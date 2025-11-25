@@ -1,0 +1,363 @@
+*&---------------------------------------------------------------------*
+*&  Include           ZQOCOCKPIT_RUOLITOP
+*&---------------------------------------------------------------------*
+*&---------------------------------------------------------------------*
+*& DATABASE TABLES
+*&---------------------------------------------------------------------*
+* TABLES:
+
+*&---------------------------------------------------------------------*
+*& TYPES
+*&---------------------------------------------------------------------*
+ TYPES:
+   BEGIN OF ty_header,
+     modifier TYPE xumodifier,
+     moddate  TYPE xumoddate,
+     modtime  TYPE xumodtime,
+   END OF ty_header,
+   BEGIN OF ty_f4_help,
+     agr_name TYPE char30,
+     agr_text TYPE zqocockpit_ruoli-agr_text,
+   END OF ty_f4_help,
+
+   rty_agr_name TYPE RANGE OF agr_name,
+
+   tty_output   TYPE STANDARD TABLE OF zqocockpit_ruoli.
+
+*&---------------------------------------------------------------------*
+*& DATA DECLARATION
+*&---------------------------------------------------------------------*
+ DATA: gs_header        TYPE ty_header,
+       p_ubname         TYPE  suid_st_bname-bname,
+       p_name_text      TYPE ad_namtext,
+       gr_table         TYPE REF TO cl_salv_table,
+       gv_container     TYPE scrfname,
+       gv_edit          TYPE xfeld,
+       g_grid           TYPE REF TO cl_gui_alv_grid,
+       go_container     TYPE REF TO cl_gui_custom_container,
+       gt_f4_help       TYPE STANDARD TABLE OF ty_f4_help.
+
+ DATA gv_ok_code110 TYPE sy-ucomm.
+
+*local class to handle semantic checks
+ CLASS lcl_event_receiver DEFINITION DEFERRED.
+ DATA: g_verifier TYPE REF TO lcl_event_receiver.
+ DATA: g_event_receiver TYPE REF TO lcl_event_receiver.
+
+ DATA:  BEGIN OF gt_output OCCURS 0.  "with header line
+     INCLUDE STRUCTURE zqocockpit_ruoli.
+ DATA: celltab TYPE lvc_t_styl.
+ DATA: END OF gt_output.
+
+ DATA:  BEGIN OF gt_output_temp OCCURS 0.  "with header line
+     INCLUDE STRUCTURE zqocockpit_ruoli.
+ DATA: celltab TYPE lvc_t_styl.
+ DATA: END OF gt_output_temp.
+
+*---------------------------------------------------------------------*
+*       CLASS lcl_event_receiver DEFINITION
+*---------------------------------------------------------------------*
+*       ........                                                      *
+*---------------------------------------------------------------------*
+ CLASS lcl_event_receiver DEFINITION.
+
+   PUBLIC SECTION.
+
+     METHODS:
+       handle_ucomm
+                     FOR EVENT user_command OF cl_gui_alv_grid
+         IMPORTING e_ucomm.
+
+     METHODS:
+       handle_data_changed
+                     FOR EVENT data_changed OF cl_gui_alv_grid
+         IMPORTING er_data_changed
+                     sender.
+
+     METHODS:
+       get_inserted_rows
+         EXPORTING
+           inserted_rows TYPE tty_output.
+
+     METHODS:
+       get_deleted_rows
+         EXPORTING
+           deleted_rows TYPE tty_output.
+
+     METHODS:
+       refresh_delta_tables.
+
+     METHODS: set_table_is_initial.
+
+     METHODS: set_table_is_not_initial.
+
+     METHODS: table_is_initial
+       RETURNING VALUE(initial) TYPE char01.
+
+     METHODS: get_alv_f4_fields RETURNING VALUE(rt_f4) TYPE lvc_t_f4,
+       get_fcat_4_itab IMPORTING it_table       TYPE ANY TABLE
+                       RETURNING VALUE(rt_fcat) TYPE lvc_t_fcat,
+       alv_on_f4 FOR EVENT onf4 OF cl_gui_alv_grid
+         IMPORTING e_fieldname
+                     es_row_no
+                     er_event_data
+                     et_bad_cells
+                     e_display.
+
+   PRIVATE SECTION.
+
+     DATA: inserted_rows TYPE tty_output,
+           deleted_rows  TYPE tty_output.
+
+     DATA: error_in_data TYPE c.
+
+     DATA: initial_table TYPE c.
+
+     METHODS:
+       update_delta_tables
+         IMPORTING
+           pr_data_changed TYPE REF TO cl_alv_changed_data_protocol.
+
+     METHODS:
+       get_cell_values
+         IMPORTING
+           row_id          TYPE int4
+           pr_data_changed TYPE REF TO cl_alv_changed_data_protocol
+         EXPORTING
+           key             TYPE zqocockpit_ruoli.
+
+
+
+ ENDCLASS.
+**---------------------------------------------------------
+ CLASS lcl_event_receiver IMPLEMENTATION.
+   METHOD handle_data_changed.
+*
+     DATA: ls_good TYPE lvc_s_modi,
+           l_price TYPE s_price,
+           ls_new  TYPE lvc_s_moce.
+
+     IF gv_ok_code110 = 'SAVE'.
+       error_in_data = space.
+       CALL METHOD update_delta_tables( er_data_changed ).
+     ENDIF.
+   ENDMETHOD.
+   METHOD handle_ucomm.
+     CASE e_ucomm.
+       	WHEN 'SAVE'.
+
+         SET HANDLER g_verifier->handle_data_changed FOR g_grid.
+       	WHEN OTHERS.
+     ENDCASE.
+   ENDMETHOD.
+
+   METHOD get_alv_f4_fields.
+     DATA:
+       ls_f4 LIKE LINE OF rt_f4.
+     ls_f4-fieldname  = 'AGR_NAME'.
+     ls_f4-register   = 'X'.
+     ls_f4-getbefore  = space.
+     ls_f4-chngeafter = 'X'.
+     APPEND ls_f4 TO rt_f4.
+   ENDMETHOD.
+
+   METHOD get_fcat_4_itab.
+     DATA:
+       lo_columns      TYPE REF TO cl_salv_columns_table,
+       lo_aggregations TYPE REF TO cl_salv_aggregations,
+       lo_salv_table   TYPE REF TO cl_salv_table,
+       lr_table        TYPE REF TO data.
+     FIELD-SYMBOLS:
+       <table>         TYPE STANDARD TABLE.
+     CREATE DATA lr_table LIKE it_table.
+     ASSIGN lr_table->* TO <table>.
+     TRY.
+         cl_salv_table=>factory(
+           EXPORTING
+             list_display = abap_false
+           IMPORTING
+             r_salv_table = lo_salv_table
+           CHANGING
+             t_table      = <table> ).
+       CATCH cx_salv_msg.                               "#EC NO_HANDLER
+     ENDTRY.
+     lo_columns  = lo_salv_table->get_columns( ).
+     lo_aggregations = lo_salv_table->get_aggregations( ).
+     rt_fcat =
+       cl_salv_controller_metadata=>get_lvc_fieldcatalog(
+         r_columns             = lo_columns
+         r_aggregations        = lo_aggregations ).
+
+     LOOP AT rt_fcat ASSIGNING FIELD-SYMBOL(<ls_fcat>).
+       CASE <ls_fcat>-fieldname.
+         WHEN 'AGR_NAME'.
+           IF gv_edit IS INITIAL.
+
+             <ls_fcat>-edit       = ' '.
+             <ls_fcat>-f4availabl = ' '.
+
+           ELSE.
+
+             <ls_fcat>-edit       = 'X'.
+             <ls_fcat>-f4availabl = 'X'.
+
+           ENDIF.
+         WHEN OTHERS.
+*          ?
+       ENDCASE.
+     ENDLOOP.
+   ENDMETHOD.
+
+   METHOD alv_on_f4.
+
+     TYPES tty_f4_help TYPE TABLE OF ty_f4_help.
+
+     DATA:
+       ls_modi TYPE lvc_s_modi,
+       lt_ret  TYPE TABLE OF ddshretval.
+     FIELD-SYMBOLS:
+       <lt_itab> TYPE lvc_t_modi.
+
+     CHECK e_fieldname = 'AGR_NAME'.
+
+     CALL FUNCTION 'F4IF_INT_TABLE_VALUE_REQUEST'
+       EXPORTING
+         retfield        = 'AGR_NAME'
+*        window_title    = 'Avaliable plants for material'
+         value_org       = 'S'
+       TABLES
+         value_tab       = gt_f4_help
+         return_tab      = lt_ret[]
+       EXCEPTIONS
+         parameter_error = 1
+         no_values_found = 2
+         OTHERS          = 3.
+* (note: gt_ret[] contains the row id selected by the user from the list of f4 values)
+
+
+     er_event_data->m_event_handled = 'X'. "(to inform grid that f4 was handled manually)
+     IF sy-subrc = 0 AND lt_ret IS NOT INITIAL.
+       READ TABLE lt_ret ASSIGNING FIELD-SYMBOL(<ls_ret>) INDEX 1.
+
+       ASSIGN er_event_data->m_data->* TO <lt_itab>.
+
+       ls_modi-row_id   = es_row_no-row_id.
+       ls_modi-fieldname = 'AGR_NAME'.
+       ls_modi-value     = <ls_ret>-fieldval.
+       APPEND ls_modi TO <lt_itab>.
+
+       READ TABLE gt_f4_help ASSIGNING FIELD-SYMBOL(<fs_f4>) WITH KEY agr_name = <ls_ret>-fieldval.
+       IF sy-subrc IS INITIAL.
+         ls_modi-fieldname = 'AGR_TEXT'.
+         ls_modi-value     = <fs_f4>-agr_text.
+         APPEND ls_modi TO <lt_itab>.
+       ENDIF.
+     ENDIF.
+   ENDMETHOD.
+
+*-------------------------------------------------------
+   METHOD update_delta_tables.
+     DATA: l_ins_row TYPE lvc_s_moce,
+           l_del_row TYPE lvc_s_moce,
+           ls_key    TYPE zqocockpit_ruoli,
+           ls_rouli  TYPE zqocockpit_ruoli,
+           ls_output LIKE LINE OF gt_output.
+
+     LOOP AT pr_data_changed->mt_deleted_rows INTO l_del_row.
+       READ TABLE gt_output INTO ls_output INDEX l_del_row-row_id.
+       IF sy-subrc NE 0.
+         MESSAGE i000(0k) WITH TEXT-e01.
+       ELSE.
+         MOVE-CORRESPONDING ls_output TO ls_rouli.
+
+         APPEND ls_rouli TO deleted_rows.
+       ENDIF.
+     ENDLOOP.
+
+     IF me->table_is_initial( ) EQ 'X'.
+
+       CALL METHOD get_cell_values
+         EXPORTING
+           row_id          = 1
+           pr_data_changed = pr_data_changed
+         IMPORTING
+           key             = ls_key.
+
+       APPEND ls_key TO inserted_rows.
+       CALL METHOD me->set_table_is_not_initial.
+     ENDIF.
+
+     LOOP AT pr_data_changed->mt_inserted_rows INTO l_ins_row.
+       CALL METHOD get_cell_values
+         EXPORTING
+           row_id          = l_ins_row-row_id
+           pr_data_changed = pr_data_changed
+         IMPORTING
+           key             = ls_key.
+**      READ TABLE gt_output INTO ls_output INDEX l_ins_row-row_id.
+
+       APPEND ls_key TO inserted_rows.
+     ENDLOOP.
+
+   ENDMETHOD.
+*---------------------------------------------------------
+   METHOD get_cell_values.
+
+
+     CALL METHOD pr_data_changed->get_cell_value
+       EXPORTING
+         i_row_id    = row_id
+         i_fieldname = 'AGR_NAME'
+       IMPORTING
+         e_value     = key-agr_name.
+
+     IF sy-subrc NE 0.
+*       MESSAGE i000(0k) WITH TEXT-e02.  "Fehler beim Einfügen
+     ENDIF.
+
+     CALL METHOD pr_data_changed->get_cell_value
+       EXPORTING
+         i_row_id    = row_id
+         i_fieldname = 'AGR_TEXT'
+       IMPORTING
+         e_value     = key-agr_text.
+
+     IF sy-subrc NE 0.
+*       MESSAGE i000(0k) WITH TEXT-e02.  "Fehler beim Einfügen
+     ENDIF.
+
+
+   ENDMETHOD.
+
+   METHOD get_inserted_rows.
+     inserted_rows = me->inserted_rows.
+   ENDMETHOD.
+*------------------------------------------------------
+
+   METHOD get_deleted_rows.
+     deleted_rows = me->deleted_rows.
+   ENDMETHOD.
+*------------------------------------------------------
+   METHOD refresh_delta_tables.
+     CLEAR me->inserted_rows[].
+     CLEAR me->deleted_rows[].
+   ENDMETHOD.
+*------------------------------------------------------
+   METHOD set_table_is_initial.
+     initial_table = 'X'.
+   ENDMETHOD.
+*------------------------------------------------------
+   METHOD set_table_is_not_initial.
+     initial_table = space.
+   ENDMETHOD.
+*------------------------------------------------------
+   METHOD table_is_initial.
+     IF initial_table = 'X'.
+       initial = 'X'.
+     ELSE.
+       initial = space.
+     ENDIF.
+   ENDMETHOD.
+
+
+ ENDCLASS.

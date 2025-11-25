@@ -1,0 +1,61 @@
+*&---------------------------------------------------------------------*
+*&  Include           ZQOCOCKPIT_RUOLII01
+*&---------------------------------------------------------------------*
+*&---------------------------------------------------------------------*
+*&      Module  USER_COMMAND_0100  INPUT
+*&---------------------------------------------------------------------*
+MODULE user_command_0100 INPUT.
+
+  DATA(lv_ok_code100) = sy-ucomm.
+
+  CASE lv_ok_code100.
+    WHEN 'EXIT'.
+      LEAVE PROGRAM.
+    WHEN 'BACK'.
+      LEAVE PROGRAM.
+    WHEN 'CANCEL'.
+      EXIT.
+    WHEN 'ENTER'.
+      PERFORM f_f4_for_name_text.
+    WHEN 'MODIFY'.
+      gv_edit = abap_true.
+      PERFORM f_call_screen_0110.
+    WHEN 'DISPLAY'.
+      gv_edit = abap_false.
+      PERFORM f_call_screen_0110.
+    WHEN OTHERS.
+  ENDCASE.
+
+  CLEAR lv_ok_code100.
+
+ENDMODULE.
+*&---------------------------------------------------------------------*
+*&      Module  USER_COMMAND_0110  INPUT
+*&---------------------------------------------------------------------*
+MODULE user_command_0110 INPUT.
+  DATA(lv_ok_code110) = sy-ucomm.
+
+  CASE lv_ok_code110.
+    WHEN 'EXIT'.
+      LEAVE PROGRAM.
+    WHEN 'BACK'.
+      LEAVE TO SCREEN '0100'.
+    WHEN 'CANCEL'.
+      EXIT.
+    WHEN 'SWITCH'.
+      IF gv_edit IS INITIAL.
+        gv_edit = abap_true.
+        PERFORM f_call_screen_0110.
+      ELSE.
+        gv_edit = abap_false.
+        PERFORM f_call_screen_0110.
+      ENDIF.
+    WHEN 'SAVE'.
+      IF gv_edit IS NOT INITIAL.
+        PERFORM f_update_data.
+      ENDIF.
+    WHEN OTHERS.
+  ENDCASE.
+
+  CLEAR lv_ok_code110.
+ENDMODULE.

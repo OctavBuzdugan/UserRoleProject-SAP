@@ -1,0 +1,520 @@
+*&---------------------------------------------------------------------*
+*&  Include           ZQOCOCKPIT_RUOLIF01
+*&---------------------------------------------------------------------*
+*&---------------------------------------------------------------------*
+*&      Form  F_PROCESSING
+*&---------------------------------------------------------------------*
+FORM f_processing .
+
+  CALL SCREEN '0100'.
+
+ENDFORM.
+*&---------------------------------------------------------------------*
+*&      Form  F_MODIFY_USER
+*&---------------------------------------------------------------------*
+FORM f_call_screen_0110.
+  IF g_grid IS NOT INITIAL.
+    CALL METHOD g_grid->free.
+    CLEAR g_grid.
+  ENDIF.
+
+  IF go_container IS NOT INITIAL.
+    CALL METHOD go_container->free.
+    CLEAR go_container.
+  ENDIF.
+
+  CLEAR gs_header.
+  gs_header-modifier = sy-uname.
+  gs_header-moddate = sy-datum.
+  gs_header-modtime = sy-uzeit.
+
+  CALL SCREEN '0110'.
+
+ENDFORM.
+*&---------------------------------------------------------------------*
+*&      Form  F_F4_FOR_NAME_TEXT
+*&---------------------------------------------------------------------*
+FORM f_f4_for_name_text .
+  CLEAR p_name_text.
+  IF p_ubname IS NOT INITIAL.
+    SELECT SINGLE adrp~name_text
+      FROM usr21
+      JOIN adrp ON adrp~persnumber = usr21~persnumber
+      INTO p_name_text
+      WHERE usr21~bname = p_ubname.
+  ENDIF.
+ENDFORM.
+*&---------------------------------------------------------------------*
+*&      Form  F_DISPLAY_OUTPUT
+*&---------------------------------------------------------------------*
+FORM f_display_output.
+
+  DATA: save_ok     LIKE sy-ucomm,
+        ls_layout   TYPE lvc_s_layo,
+        lt_fieldcat TYPE lvc_t_fcat,
+        lt_exclude  TYPE ui_functions.
+
+  DATA gs_f4 TYPE lvc_s_f4.
+  DATA gt_f4 TYPE lvc_t_f4.
+
+
+  IF gt_output[] IS INITIAL.
+    PERFORM select_data_and_init_style.
+  ENDIF.
+
+  PERFORM build_fieldcat CHANGING lt_fieldcat.
+  PERFORM exclude_tb_functions CHANGING lt_exclude.
+
+  ls_layout-stylefname = 'CELLTAB'.
+  ls_layout-sel_mode   = 'A'.
+  ls_layout-no_merging = 'X'.   "No merging of cells
+  ls_layout-no_rowmark = 'X'.
+
+
+  IF go_container IS INITIAL.
+    CREATE OBJECT go_container
+      EXPORTING
+        container_name = 'CONTAINER110'.
+  ENDIF.
+
+  IF  g_grid IS INITIAL.
+    CREATE OBJECT g_grid
+      EXPORTING
+        i_parent = go_container.
+
+    IF gv_edit IS NOT INITIAL.
+
+      CREATE OBJECT g_verifier.
+      SET HANDLER g_verifier->alv_on_f4 FOR g_grid.
+      SET HANDLER g_verifier->handle_data_changed FOR g_grid.
+
+    ENDIF.
+
+    CALL METHOD g_grid->set_table_for_first_display
+      EXPORTING
+        it_toolbar_excluding = lt_exclude
+        is_layout            = ls_layout
+      CHANGING
+        it_fieldcatalog      = lt_fieldcat
+        it_outtab            = gt_output[].
+
+    IF gv_edit IS NOT INITIAL.
+      CALL METHOD g_grid->set_ready_for_input
+        EXPORTING
+          i_ready_for_input = 1.
+
+
+      CLEAR gt_f4.
+      gs_f4-fieldname  = 'AGR_NAME'.
+      gs_f4-register   = 'X'.
+      APPEND gs_f4 TO gt_f4.
+      CALL METHOD g_grid->register_f4_for_fields
+        EXPORTING
+          it_f4 = gt_f4.
+
+**  Registering the EDIT Event
+*      CALL METHOD g_grid->register_edit_event
+*        EXPORTING
+*          i_event_id = cl_gui_alv_grid=>mc_evt_modified.
+
+    ENDIF.
+  ELSE.
+
+    CALL METHOD g_grid->refresh_table_display.
+  ENDIF.
+
+
+ENDFORM.
+*&---------------------------------------------------------------------*
+*&      Form  set_columns_technical
+*&---------------------------------------------------------------------*
+*       text
+*----------------------------------------------------------------------*
+FORM set_columns_technical USING uv_column TYPE lvc_fname
+                                 uv_text TYPE scrtext_m
+                                 ir_columns TYPE REF TO cl_salv_columns.
+
+  DATA: lr_column TYPE REF TO cl_salv_column.
+
+  TRY.
+      lr_column = ir_columns->get_column( uv_column ).
+      lr_column->set_medium_text( uv_text ).
+    CATCH cx_salv_not_found.                            "#EC NO_HANDLER
+  ENDTRY.
+
+
+ENDFORM.
+*&---------------------------------------------------------------------*
+*&      Form  SELECT_DATA_AND_INIT_STYLE
+*&---------------------------------------------------------------------*
+FORM select_data_and_init_style .
+
+  DATA: lt_celltab TYPE lvc_t_styl,
+        l_index    TYPE i.
+
+  DATA: gs_f4 TYPE lvc_s_f4,
+        gt_f4 TYPE lvc_t_f4.
+
+  IF gt_output[] IS INITIAL.
+
+    CLEAR gt_f4_help.
+
+    SELECT SINGLE value1
+      FROM  ztqo_param
+      INTO @DATA(lv_value)
+      WHERE appl = 'ZQOPRIFLI'
+      AND param = 'OGGETTO_AUTH'.
+
+    SELECT agr_name
+      FROM agr_1251
+      INTO TABLE @DATA(lt_listarouli)
+      WHERE object = @lv_value.
+
+    IF sy-subrc IS INITIAL.
+
+      SORT lt_listarouli BY agr_name.
+      DELETE ADJACENT DUPLICATES FROM lt_listarouli COMPARING agr_name.
+
+      SELECT agr_users~agr_name, agr_texts~text AS agr_text
+        FROM agr_users
+        LEFT JOIN agr_define ON agr_define~agr_name = agr_users~agr_name
+        LEFT JOIN agr_texts
+        ON agr_texts~agr_name = agr_define~agr_name
+        AND agr_texts~spras = @sy-langu
+        INTO TABLE @DATA(lt_roulibname)
+        FOR ALL ENTRIES IN @lt_listarouli
+        WHERE agr_users~agr_name = @lt_listarouli-agr_name
+        AND agr_users~uname = @p_ubname.
+
+      IF sy-subrc IS INITIAL.
+        SORT lt_roulibname BY agr_name.
+        DELETE ADJACENT DUPLICATES FROM lt_roulibname COMPARING agr_name.
+
+        LOOP AT lt_roulibname ASSIGNING FIELD-SYMBOL(<fs_roulibname>).
+          APPEND INITIAL LINE TO gt_output[] ASSIGNING FIELD-SYMBOL(<fs_out>).
+          MOVE-CORRESPONDING <fs_roulibname> TO <fs_out>.
+        ENDLOOP.
+      ENDIF.
+
+      IF gv_edit IS NOT INITIAL.
+
+        SELECT agr_name
+          FROM agr_users
+          INTO TABLE @DATA(lt_accepted_roles)
+          FOR ALL ENTRIES IN @lt_listarouli
+          WHERE agr_name = @lt_listarouli-agr_name
+            AND uname = @sy-uname.
+
+        IF sy-subrc IS INITIAL.
+          SORT lt_accepted_roles BY agr_name.
+          DELETE ADJACENT DUPLICATES FROM lt_accepted_roles COMPARING agr_name.
+
+          READ TABLE lt_accepted_roles TRANSPORTING NO FIELDS WITH KEY agr_name = 'ZSEDE_CENTRALE' BINARY SEARCH.
+          IF sy-subrc IS INITIAL.
+            LOOP AT lt_roulibname ASSIGNING <fs_roulibname>.
+              APPEND INITIAL LINE TO gt_f4_help ASSIGNING FIELD-SYMBOL(<fs_f4>).
+              MOVE-CORRESPONDING <fs_roulibname> TO <fs_f4>.
+            ENDLOOP.
+          ELSE.
+            DATA lr_agr_name TYPE RANGE OF agr_name.
+
+            LOOP AT lt_accepted_roles ASSIGNING FIELD-SYMBOL(<fs_roles>).
+              APPEND INITIAL LINE TO lr_agr_name ASSIGNING FIELD-SYMBOL(<fs_range>).
+              <fs_range>-sign = 'I'.
+              <fs_range>-option = 'CP'.
+              CONCATENATE <fs_roles>-agr_name '*' INTO <fs_range>-low.
+            ENDLOOP.
+
+            LOOP AT lt_listarouli ASSIGNING FIELD-SYMBOL(<fs_listarouli>).
+
+              IF <fs_listarouli>-agr_name IN lr_agr_name.
+                APPEND INITIAL LINE TO gt_f4_help ASSIGNING <fs_f4>.
+                MOVE-CORRESPONDING <fs_listarouli> TO <fs_f4>.
+              ENDIF.
+            ENDLOOP.
+          ENDIF.
+
+          SELECT agr_define~agr_name, agr_texts~text
+            FROM agr_define
+            LEFT JOIN agr_texts
+            ON agr_texts~agr_name = agr_define~agr_name
+            AND agr_texts~spras = @sy-langu
+            INTO TABLE @DATA(lt_text)
+            FOR ALL ENTRIES IN @gt_f4_help
+            WHERE agr_define~agr_name = @gt_f4_help-agr_name.
+
+          IF sy-subrc IS INITIAL.
+            LOOP AT lt_text ASSIGNING FIELD-SYMBOL(<fs_text>).
+              READ TABLE gt_f4_help ASSIGNING <fs_f4> WITH KEY agr_name = <fs_text>-agr_name.
+              IF sy-subrc IS INITIAL.
+                <fs_f4>-agr_text = <fs_text>-text.
+              ENDIF.
+            ENDLOOP.
+          ENDIF.
+        ENDIF.
+      ENDIF.
+    ENDIF.
+  ENDIF.
+
+  IF gv_edit IS NOT INITIAL.
+    LOOP AT gt_output.
+      l_index = sy-tabix.
+      REFRESH lt_celltab.
+
+      PERFORM fill_celltab CHANGING lt_celltab.
+
+      INSERT LINES OF lt_celltab INTO TABLE gt_output-celltab.
+      MODIFY gt_output INDEX l_index.
+    ENDLOOP.
+
+    gt_output_temp[] = gt_output[].
+  ENDIF.
+
+ENDFORM.
+*&---------------------------------------------------------------------*
+*&      Form  FILL_CELLTAB
+*&---------------------------------------------------------------------*
+FORM fill_celltab CHANGING pt_celltab TYPE lvc_t_styl.
+
+  DATA: ls_celltab TYPE lvc_s_styl,
+        l_mode     TYPE raw4.
+
+  ls_celltab-fieldname = 'AGR_TEXT'.
+  ls_celltab-style = cl_gui_alv_grid=>mc_style_disabled.
+  INSERT ls_celltab INTO TABLE pt_celltab.
+  ls_celltab-fieldname = 'AGR_NAME'.
+  ls_celltab-style = cl_gui_alv_grid=>mc_style_enabled.
+  INSERT ls_celltab INTO TABLE pt_celltab.
+
+ENDFORM.                               " FILL_CELLTAB
+*&---------------------------------------------------------------------*
+*&      Form  F_UPDATE_DATA
+*&---------------------------------------------------------------------*
+FORM f_update_data .
+
+  DATA: l_valid TYPE c.
+*
+  CALL METHOD g_grid->check_changed_data
+    IMPORTING
+      e_valid = l_valid.
+  CALL METHOD g_grid->refresh_table_display.
+
+  IF l_valid IS INITIAL.
+    CALL FUNCTION 'POPUP_TO_INFORM'
+      EXPORTING
+        titel = TEXT-i06
+        txt1  = TEXT-i07
+        txt2  = TEXT-i08
+        txt3  = TEXT-i09.
+
+  ELSE.
+
+    PERFORM f_update_database.
+  ENDIF.
+
+ENDFORM.
+*&---------------------------------------------------------------------*
+*&      Form  BUILD_FIELDCAT
+*&---------------------------------------------------------------------*
+FORM build_fieldcat CHANGING pt_fieldcat TYPE lvc_t_fcat.
+
+  DATA ls_fcat TYPE lvc_s_fcat.
+  CLEAR pt_fieldcat.
+
+  CALL FUNCTION 'LVC_FIELDCATALOG_MERGE'
+    EXPORTING
+      i_structure_name = 'ZQOCOCKPIT_RUOLI'
+    CHANGING
+      ct_fieldcat      = pt_fieldcat.
+
+  LOOP AT pt_fieldcat INTO ls_fcat.
+    IF  ls_fcat-fieldname EQ 'AGR_NAME'.
+
+      IF gv_edit IS NOT INITIAL.
+        ls_fcat-edit = 'X'.
+        ls_fcat-f4availabl = 'X'.
+      ELSE.
+        ls_fcat-edit = ' '.
+        ls_fcat-f4availabl = ' '.
+      ENDIF.
+
+      MODIFY pt_fieldcat FROM ls_fcat.
+
+    ENDIF.
+
+  ENDLOOP.
+ENDFORM.
+*---------------------------------------------
+* form EXCLUDE_TB_FUNCTIONS
+*---------------------------------------------
+FORM exclude_tb_functions CHANGING pt_exclude TYPE ui_functions.
+*
+  DATA ls_exclude TYPE ui_func.
+
+  ls_exclude = cl_gui_alv_grid=>mc_fc_loc_insert_row.
+  APPEND ls_exclude TO pt_exclude.
+  ls_exclude = cl_gui_alv_grid=>mc_fc_loc_undo.
+  APPEND ls_exclude TO pt_exclude.
+  ls_exclude = cl_gui_alv_grid=>mc_fc_loc_copy_row.
+  APPEND ls_exclude TO pt_exclude.
+
+ENDFORM.                               " EXCLUDE_TB_FUNCTIONS
+*&---------------------------------------------------------------------*
+*&      Form  F_UPDATE_DATABASE
+*&---------------------------------------------------------------------*
+FORM f_update_database .
+
+  DATA lr_deleted TYPE rty_agr_name.
+  DATA lr_added TYPE rty_agr_name.
+  DATA it_msg TYPE esp1_message_tab_type.
+  DATA lv_error TYPE xfeld.
+
+  SORT gt_output[] BY agr_name.
+  DELETE ADJACENT DUPLICATES FROM gt_output[] COMPARING agr_name.
+
+  PERFORM f_get_changed_rows CHANGING lr_deleted lr_added.
+  PERFORM f_role_check USING lr_added CHANGING lv_error.
+
+  IF lv_error IS INITIAL .
+
+    IF gt_output_temp[] NE gt_output[] AND gt_output_temp[] IS NOT INITIAL.
+
+      DATA(lv_date) = sy-datum.
+
+      CONSTANTS lc_to_date TYPE sy-datum VALUE '99991231'.
+
+      DATA: lt_return       TYPE STANDARD TABLE OF bapiret2,
+            lt_roles        TYPE STANDARD TABLE OF bapiagr,
+            lt_roles_update TYPE STANDARD TABLE OF bapiagr.
+
+      CALL FUNCTION 'BAPI_USER_GET_DETAIL'
+        EXPORTING
+          username       = p_ubname
+        TABLES
+          activitygroups = lt_roles
+          return         = lt_return.
+
+      IF lt_roles IS NOT INITIAL.
+
+        lt_roles_update = lt_roles.
+
+        LOOP AT lr_added ASSIGNING FIELD-SYMBOL(<fs_added>).
+          READ TABLE lt_roles TRANSPORTING NO FIELDS WITH KEY agr_name = <fs_added>-low.
+          IF sy-subrc IS NOT INITIAL.
+            READ TABLE gt_output[] ASSIGNING FIELD-SYMBOL(<fs_out>) WITH KEY agr_name =  <fs_added>-low.
+            IF sy-subrc IS INITIAL.
+
+              APPEND INITIAL LINE TO lt_roles_update ASSIGNING FIELD-SYMBOL(<fs_update>).
+              MOVE-CORRESPONDING <fs_out> TO <fs_update>.
+              <fs_update>-from_dat = lv_date.
+              <fs_update>-to_dat = lc_to_date.
+            ENDIF.
+          ENDIF.
+        ENDLOOP.
+
+
+        IF lr_deleted IS NOT INITIAL.
+          DELETE lt_roles_update WHERE agr_name IN lr_deleted.
+        ENDIF.
+
+      ENDIF.
+
+      CALL FUNCTION 'BAPI_USER_ACTGROUPS_ASSIGN'
+        EXPORTING
+          username       = p_ubname
+        TABLES
+          activitygroups = lt_roles_update
+          return         = lt_return.
+
+
+      READ TABLE lt_return INTO DATA(ls_return) INDEX 1.
+      IF ls_return-type = 'S'.
+        CALL FUNCTION 'BAPI_TRANSACTION_COMMIT'.
+      ELSEIF ls_return-type = 'E'
+        OR ls_return-type = 'X'.
+        CALL FUNCTION 'BAPI_TRANSACTION_ROLLBACK'.
+      ENDIF.
+
+      IF lt_return IS NOT INITIAL.
+        cl_rmsl_message=>display( lt_return ).
+      ENDIF.
+
+      CLEAR: gt_output_temp[],
+             gt_output[].
+
+*      ENDIF.
+    ELSE.
+      MESSAGE TEXT-e01 TYPE 'I'.
+    ENDIF.
+  ELSE.
+
+    MESSAGE TEXT-e02 TYPE 'I'.
+  ENDIF.
+ENDFORM.
+*&---------------------------------------------------------------------*
+*&      Form  F_CHECK_IF_SAVED
+*&---------------------------------------------------------------------*
+FORM f_check_if_saved  CHANGING cv_saved.
+
+
+
+
+ENDFORM.
+*&---------------------------------------------------------------------*
+*&      Form  F_POPUP_TO_CONFIRM
+*&---------------------------------------------------------------------*
+FORM f_popup_to_confirm .
+
+
+
+ENDFORM.
+*&---------------------------------------------------------------------*
+*&      Form  F_GET_DELETED_ROWS
+*&---------------------------------------------------------------------*
+FORM f_get_changed_rows CHANGING cr_deleted TYPE rty_agr_name
+                                 cr_added TYPE rty_agr_name.
+
+
+  LOOP AT gt_output_temp[] ASSIGNING FIELD-SYMBOL(<fs_temp>).
+
+    READ TABLE gt_output[] TRANSPORTING  NO FIELDS WITH KEY agr_name = <fs_temp>-agr_name BINARY SEARCH.
+
+    IF sy-subrc IS NOT INITIAL.
+      APPEND INITIAL LINE TO cr_deleted ASSIGNING FIELD-SYMBOL(<fs_deleted>).
+      <fs_deleted>-sign = 'I'.
+      <fs_deleted>-option = 'EQ'.
+      <fs_deleted>-low = <fs_temp>-agr_name.
+    ENDIF.
+
+  ENDLOOP.
+
+  LOOP AT gt_output[] ASSIGNING FIELD-SYMBOL(<fs_out>).
+
+    READ TABLE gt_output_temp[] TRANSPORTING  NO FIELDS WITH KEY agr_name = <fs_out>-agr_name BINARY SEARCH.
+    IF sy-subrc IS NOT INITIAL.
+      APPEND INITIAL LINE TO cr_added ASSIGNING FIELD-SYMBOL(<fs_added>).
+      <fs_added>-sign = 'I'.
+      <fs_added>-option = 'EQ'.
+      <fs_added>-low = <fs_out>-agr_name.
+    ENDIF.
+  ENDLOOP.
+
+
+ENDFORM.
+*&---------------------------------------------------------------------*
+*&      Form  F_ROLE_CHECK
+*&---------------------------------------------------------------------*
+FORM f_role_check  USING    ur_added TYPE rty_agr_name
+                   CHANGING cv_error TYPE xfeld.
+  CLEAR cv_error.
+  LOOP AT ur_added ASSIGNING FIELD-SYMBOL(<fs_added>).
+
+    READ TABLE gt_f4_help TRANSPORTING NO FIELDS WITH KEY agr_name = <fs_added>-low.
+    IF sy-subrc IS NOT INITIAL.
+      cv_error = 'X'.
+    ENDIF.
+  ENDLOOP.
+
+
+
+ENDFORM.

@@ -1,0 +1,23 @@
+*&---------------------------------------------------------------------*
+*& Report ZQOCOCKPIT_RUOLI
+*&---------------------------------------------------------------------*
+REPORT zqocockpit_ruoli.
+*&---------------------------------------------------------------------*
+*& Created by    : BUZDUGAN Octavian                                   *
+*& Creation date : 21.06.2024                                          *
+*& Analysis code : Cruscotto Utenza-Area                               *
+*& Requested by  : Alessandra Puddu                                    *
+*&---------------------------------------------------------------------*
+*& Description   :  Cruscotto Utenza-Area                              *
+*&---------------------------------------------------------------------*
+
+  include ZQOCOCKPIT_RUOLITOP.
+  include ZQOCOCKPIT_RUOLIF01.
+  include ZQOCOCKPIT_RUOLIO01.
+  include ZQOCOCKPIT_RUOLII01.
+
+*&---------------------------------------------------------------------*
+*& START OF SELECTION
+*&---------------------------------------------------------------------*
+START-OF-SELECTION.
+  PERFORM f_processing.
